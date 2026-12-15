@@ -22,7 +22,8 @@ async function newestExport(): Promise<string | null> {
   const dir = 'output';
   let names: string[];
   try { names = await readdir(dir); } catch { return null; }
-  const jsons = names.filter((n) => /^orders-.+\.json$/i.test(n));
+  // Full exports only — exclude checkpoint lists (orders-list-*.json).
+  const jsons = names.filter((n) => /^orders-\d{4}-\d{2}-\d{2}-.+\.json$/i.test(n) && !/^orders-list-/i.test(n));
   let best: { path: string; mtime: number } | null = null;
   for (const n of jsons) {
     const path = join(dir, n);

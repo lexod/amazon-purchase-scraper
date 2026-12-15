@@ -36,8 +36,11 @@ pnpm run export -- --from=2026-01-01 --to=2026-12-14 --card=1234,5678 --exclude-
 | `--login` | No | Pause for manual authentication |
 | `--card` | No | Last four digits of one or more cards to include; repeat or comma-separate |
 | `--exclude-card` | No | Last four digits of one or more cards to exclude; repeat or comma-separate |
+| `--allow-unverified-card` | No | When card filters are set but payment method cannot be scraped, log a warning and keep the order instead of excluding it |
 | `--category` | No | One or more categories to include; repeat or comma-separate |
 | `--exclude-category` | No | One or more categories to exclude; repeat or comma-separate |
+| `--list-only` | No | Scrape the orders list, write `output/orders-list-…json`, and exit without opening order details |
+| `--orders-list` | No | Path to an `orders-list-…json` file; skip listing and run the detail pass from that source (resume after a failed details run) |
 | `--verbose` | No | Print full progress logs (default: warnings and errors only) |
 
 Example with repeated arguments:
@@ -46,7 +49,21 @@ Example with repeated arguments:
 pnpm run export -- --from=2026-01-01 --to=2026-12-14 --card=1234 --exclude-card=9999 --exclude-card=8888 --category=electronics --category=household --verbose
 ```
 
-Filters use OR within each group and AND between groups. A matching order must use at least one included card (when `--card` is set), must not use any excluded card (when `--exclude-card` is set), and must contain at least one included (and not excluded) category item when category filters are supplied. Omitted filters impose no restriction. Orders with unverified card details are excluded and warned about when either card filter is active. Split payments are matched by card presence, not the amount charged to that card — an order is dropped if any of its payment methods appear in `--exclude-card`. Unresolved item prices or tax allocation produce a warning but do not drop the order.
+Filters use OR within each group and AND between groups. A matching order must use at least one included card (when `--card` is set), must not use any excluded card (when `--exclude-card` is set), and must contain at least one included (and not excluded) category item when category filters are supplied. Omitted filters impose no restriction. Orders with unverified card details are excluded and warned about when either card filter is active, unless `--allow-unverified-card` is set (then they are kept with a warning). Split payments are matched by card presence, not the amount charged to that card — an order is dropped if any of its payment methods appear in `--exclude-card`. Unresolved item prices or tax allocation produce a warning but do not drop the order.
+
+### Orders list checkpoint
+
+Every listing pass writes (and updates) `output/orders-list-{from}-{to}-{timestamp}.json` with in-range order ids/dates/totals before details run. Use that file to retry details without re-paging Your Orders:
+
+```sh
+# List only
+pnpm run export -- --from=2026-01-01 --to=2026-12-14 --list-only --verbose
+
+# Details from a saved list (same filters as a normal run)
+pnpm run export -- --from=2026-01-01 --to=2026-12-14 --orders-list=output/orders-list-2026-01-01-2026-12-14-….json --exclude-card=9220 --allow-unverified-card --verbose
+```
+
+Do not pass `--list-only` and `--orders-list` together. Full export JSON still goes to `output/orders-{from}-{to}-{timestamp}.json` and references the list path in `ordersList` when available.
 
 ### Logging
 
