@@ -1,0 +1,7 @@
+.idea
+.vscode
+node_modules/
+.amazon-profile/
+output/
+package-lock.json
+taxonomies.override.json

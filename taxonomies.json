@@ -1,0 +1,77 @@
+{
+  "automotive": [
+    "automotive",
+    "jeep",
+    "car parts",
+    "windshield",
+    "motor oil",
+    "brake",
+    "wiper",
+    "spark plug",
+    "car mount"
+  ],
+  "groceries": [
+    "banana",
+    "dumpling",
+    "greens",
+    "yogurt",
+    "organic",
+    "coffee",
+    "tea",
+    "rice",
+    "flour",
+    "snack",
+    "food",
+    "chocolate",
+    "pasta",
+    "olive oil",
+    "cereal",
+    "grocery"
+  ],
+  "electronics": [
+    "usb",
+    "hdmi",
+    "monitor",
+    "laptop",
+    "charger",
+    "headphones",
+    "keyboard",
+    "electronics",
+    "ssd",
+    "adapter",
+    "router",
+    "cable"
+  ],
+  "household": [
+    "detergent",
+    "cleaner",
+    "towel",
+    "bedding",
+    "trash bag",
+    "soap",
+    "kitchen",
+    "sponge",
+    "vacuum",
+    "laundry"
+  ],
+  "pet": [
+    "dog",
+    "cat",
+    "pet",
+    "leash"
+  ],
+  "clothing": [
+    "shirt",
+    "socks",
+    "pants",
+    "jacket",
+    "shoes"
+  ],
+  "beauty": [
+    "shampoo",
+    "conditioner",
+    "makeup",
+    "serum",
+    "cosmetic"
+  ]
+}

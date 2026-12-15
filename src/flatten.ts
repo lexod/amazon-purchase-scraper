@@ -1,0 +1,11 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+process.umask(0o077);
+const {values}=parseArgs({args:process.argv.slice(2).filter(a=>a!=='--'),options:{input:{type:'string'},output:{type:'string'},'all-items':{type:'boolean'}}});
+if(!values.input)throw Error('Usage: pnpm run flatten -- --input=output/orders-....json');
+const data=JSON.parse(await readFile(values.input,'utf8'));
+if(![2,3].includes(data.schemaVersion)||!Array.isArray(data.orders))throw Error('Expected schemaVersion 2 or 3 export');
+const csv=(v:unknown)=>{if(v===null||v===undefined)return '';if(typeof v==='boolean')return v?'true':'false';if(typeof v==='number')return String(v);const s=String(v);return '"'+(/^[\s]*[=+\-@\t\r]/.test(s)?"'"+s:s).replaceAll('"','""')+'"';};
+const rows=['order_id,order_date,payment_methods,order_total,order_refunds,order_net_total,asin,item_name,category,quantity,unit_price,item_price,refunded,estimated_tax,estimated_total'];
+for(const o of data.orders)for(const i of (values['all-items']?o.items:o.matchingItems))rows.push([o.id,o.date,(o.paymentMethods??[]).join('|'),o.total,o.refunds??'',o.netTotal??o.total,i.asin,i.name,i.category,i.quantity,i.unitPrice,i.price,i.refunded??false,i.estimatedTax,i.estimatedTotal].map(csv).join(','));
+const output=values.output??values.input.replace(/\.json$/i,'')+'.items.csv';if(output===values.input)throw Error('Output must differ from input');await writeFile(output,rows.join('\r\n')+'\r\n',{mode:0o600});console.log(`Wrote ${rows.length-1} item rows to ${output}`);
