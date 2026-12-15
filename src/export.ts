@@ -46,7 +46,25 @@ const warnings:string[]=[];
 const matched:Order[]=[];
 const stats={listed:0,inRange:0,outOfRange:0,unparsed:0,cardUnverified:0,cardMismatch:0,cardExcluded:0,categoryMiss:0,kept:0};
 const delay=()=>new Promise(r=>setTimeout(r,1500));
-async function guard(p:Page){if(/\/ap\/(signin|challenge)|captcha/i.test(p.url()) || await p.locator('#captchacharacters, input[name="cvf_captcha_input"]').count()) throw Error('Authentication or CAPTCHA required. Stop and rerun with --login after manual verification.');}
+const CAPTCHA_SECONDS=120;
+async function challenged(p:Page){return /\/ap\/(signin|challenge)|captcha/i.test(p.url()) || !!(await p.locator('#captchacharacters, input[name="cvf_captcha_input"]').count());}
+async function guard(p:Page){
+ if(!(await challenged(p)))return;
+ log('warn',`CAPTCHA/auth challenge — solve it in Chromium (${CAPTCHA_SECONDS}s, or press Enter when done)`);
+ const rl=createInterface({input:stdin,output:stdout});
+ let proceed=false;
+ const onEnter=rl.question('').then(()=>{proceed=true;});
+ try{
+  for(let left=CAPTCHA_SECONDS;left>0;left--){
+   if(!(await challenged(p))){log('ok','challenge cleared');return;}
+   if(proceed)break;
+   if(left===CAPTCHA_SECONDS||left%10===0||left<=5)log('warn',`waiting for captcha… ${left}s left`);
+   await Promise.race([new Promise<void>(r=>setTimeout(r,1000)),onEnter]);
+  }
+  if(await challenged(p))throw Error('Authentication or CAPTCHA not cleared in time. Solve it in the browser and rerun (use --login if the session expired).');
+  log('ok','challenge cleared');
+ }finally{rl.close();}
+}
 async function go(url:string){const u=new URL(url,base);if(u.origin!==base)throw Error('Unexpected navigation origin');log('info',`goto ${u.pathname}${u.search}`);const response=await page.goto(u.href,{waitUntil:'domcontentloaded'});if(response && response.status()>=400)throw Error(`HTTP ${response.status()}`);await guard(page);await delay();}
 function normalize(s:string){const m=s.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s+(\d{4})\b/i);if(!m)return '';const d=new Date(`${m[1]} ${m[2]}, ${m[3]} UTC`);return Number.isFinite(+d)?d.toISOString().slice(0,10):'';}
 try {

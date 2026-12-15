@@ -1,4 +1,4 @@
-# Amazon Purchase Exporter
+# Amazon Purchase Scraper
 
 Local TypeScript/Playwright utility for exporting US personal Amazon orders within an inclusive date range, filtering by card and product category, and converting JSON reports to item-level CSV files. Uses the English Amazon UI and USD.
 
@@ -221,7 +221,7 @@ Each parsed product line is one row, even when quantity exceeds one. Missing val
 
 The script uses a persistent local Chromium profile, manual login, navigation throttling and authentication/CAPTCHA checks. Do not commit or share `.amazon-profile/` or `output/`. The profile contains sensitive session credentials; exports contain private purchase information. Sign out of Amazon and delete the profile when no longer needed. Deleting the local profile alone does not invalidate a server-side session. Review applicable Amazon terms before running automation.
 
-If authentication expires, rerun with `--login`. If selectors fail or no orders are parsed unexpectedly, inspect the current Amazon markup and adjust `src/export.ts`. Run a small unfiltered date range first (add `--verbose` to see skip reasons), compare order counts, prices and payment methods against Amazon, then enable filters. Review `warnings` and `complete` even if a JSON file exists. Run `pnpm audit` and `pnpm run check` as part of maintenance.
+If authentication expires, rerun with `--login`. If a CAPTCHA or sign-in challenge appears mid-run, the exporter pauses for **120 seconds** (countdown in the terminal) so you can solve it in Chromium; press Enter to continue early once it is cleared. If it is still present after the timer, the run fails. If selectors fail or no orders are parsed unexpectedly, inspect the current Amazon markup and adjust `src/export.ts`. Run a small unfiltered date range first (add `--verbose` to see skip reasons), compare order counts, prices and payment methods against Amazon, then enable filters. Review `warnings` and `complete` even if a JSON file exists. Run `pnpm audit` and `pnpm run check` as part of maintenance.
 
 ## Limitations
 
