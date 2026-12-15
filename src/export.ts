@@ -47,25 +47,104 @@ const matched:Order[]=[];
 const stats={listed:0,inRange:0,outOfRange:0,unparsed:0,cardUnverified:0,cardMismatch:0,cardExcluded:0,categoryMiss:0,kept:0};
 const delay=()=>new Promise(r=>setTimeout(r,1500));
 const CAPTCHA_SECONDS=120;
-async function challenged(p:Page){return /\/ap\/(signin|challenge)|captcha/i.test(p.url()) || !!(await p.locator('#captchacharacters, input[name="cvf_captcha_input"]').count());}
-async function guard(p:Page){
- if(!(await challenged(p)))return;
- log('warn',`CAPTCHA/auth challenge — solve it in Chromium (${CAPTCHA_SECONDS}s, or press Enter when done)`);
+const ORDER_ID_RE=/\b\d{3}-\d{7}-\d{7}\b/;
+// Only hard captcha / MFA widgets — NOT form[name=signIn], which Amazon keeps in the
+// logged-in chrome (nav flyout) and caused false pauses on a normal Your Orders page.
+const challengeSelectors=[
+ 'form[action*="validateCaptcha"]',
+ 'form[action$="validateCaptcha"]',
+ 'form.cvf-widget-form-captcha',
+ 'form:has(input#captchacharacters)',
+ '#captchacharacters',
+ 'input#captchacharacters',
+ 'input[name="cvf_captcha_input"]',
+ 'img[src*="/captcha/"]',
+ '#auth-mfa-form',
+ 'iframe[src*="captcha" i]',
+ 'iframe[src*="Challenge" i]',
+ '#aacb-captcha-header',
+].join(', ');
+async function pageText(p:Page){try{return await p.locator('body').innerText({timeout:3000});}catch{return '';}}
+async function hasOrdersContent(t:string){return ORDER_ID_RE.test(t)&&/order\s*placed/i.test(t);}
+async function visibleChallenge(p:Page){
+ if(await p.locator(challengeSelectors).filter({visible:true}).count())return true;
+ // Sign-in / claim only counts when the auth form itself is the visible page content.
+ const signIn=p.locator('form[name="signIn"], #ap_login_form, #authportal-main-section').filter({visible:true});
+ if(await signIn.count())return true;
+ return false;
+}
+async function challenged(p:Page){
+ const url=p.url();
+ if(/\/ap\/(signin|challenge|mfa)|\/errors\/validateCaptcha|\/ax\/claim|\/apd\/verify|\/account-verify/i.test(url))return true;
+ if(/[?&]captcha=|\/errors\/validateCaptcha/i.test(url))return true;
+ const t=await pageText(p);
+ // Real order rows win: Amazon leaves sign-in markup in the DOM while logged in.
+ if(await hasOrdersContent(t))return false;
+ if(/no orders|haven.t placed any orders/i.test(t)&&/your orders/i.test(t))return false;
+ if(await visibleChallenge(p))return true;
+ try{
+  const title=await p.title();
+  if(/robot check|authentication required/i.test(title))return true;
+  if(/sign[\s-]?in/i.test(title)&&!/your orders/i.test(title))return true;
+ }catch{/* ignore */}
+ return /sorry,\s*we just need to make sure you.?re not a robot|enter the characters you see (?:below|in this image)|type the characters you see|solve this puzzle|confirm (?:that )?you.?re (?:not a robot|human)|automated access to amazon data/i.test(t);
+}
+/** Pause until ready() is true, Enter is pressed, or the timer expires. Throws if still challenged. */
+async function pauseForChallenge(reason:string,ready?:()=>Promise<boolean>){
+ log('warn',`${reason} — solve any CAPTCHA/sign-in in Chromium (${CAPTCHA_SECONDS}s, or press Enter when done)`);
+ try{log('warn',`page url=${page.url()} title=${await page.title()}`);}catch{/* ignore */}
  const rl=createInterface({input:stdin,output:stdout});
  let proceed=false;
  const onEnter=rl.question('').then(()=>{proceed=true;});
+ const isReady=async()=>{
+  if(ready){try{if(await ready())return true;}catch{/* ignore */}}
+  return !(await challenged(page));
+ };
  try{
   for(let left=CAPTCHA_SECONDS;left>0;left--){
-   if(!(await challenged(p))){log('ok','challenge cleared');return;}
-   if(proceed)break;
+   if(await isReady()){log('ok','challenge cleared / page ready');return;}
+   if(proceed){log('ok','continuing after manual confirm');return;}
    if(left===CAPTCHA_SECONDS||left%10===0||left<=5)log('warn',`waiting for captcha… ${left}s left`);
    await Promise.race([new Promise<void>(r=>setTimeout(r,1000)),onEnter]);
   }
-  if(await challenged(p))throw Error('Authentication or CAPTCHA not cleared in time. Solve it in the browser and rerun (use --login if the session expired).');
-  log('ok','challenge cleared');
+  if(await isReady()){log('ok','challenge cleared / page ready');return;}
+  if(proceed){log('ok','continuing after manual confirm');return;}
+  if(await challenged(page))throw Error('Authentication or CAPTCHA not cleared in time. Solve it in the browser and rerun (use --login if the session expired).');
+  log('ok','continuing after captcha wait');
  }finally{rl.close();}
 }
-async function go(url:string){const u=new URL(url,base);if(u.origin!==base)throw Error('Unexpected navigation origin');log('info',`goto ${u.pathname}${u.search}`);const response=await page.goto(u.href,{waitUntil:'domcontentloaded'});if(response && response.status()>=400)throw Error(`HTTP ${response.status()}`);await guard(page);await delay();}
+async function guard(p:Page){if(await challenged(p))await pauseForChallenge('CAPTCHA/auth challenge detected');}
+async function go(url:string){
+ const u=new URL(url,base);if(u.origin!==base)throw Error('Unexpected navigation origin');
+ log('info',`goto ${u.pathname}${u.search}`);
+ const response=await page.goto(u.href,{waitUntil:'domcontentloaded'});
+ if(response && response.status()>=400)throw Error(`HTTP ${response.status()}`);
+ await delay();
+ await guard(page);
+ if(await challenged(page)){await pauseForChallenge('Challenge still present after navigation');await delay();}
+}
+/** True when the orders list shows real order rows or a genuine empty state — not captcha chrome. */
+async function ordersListReady(p:Page){
+ const t=await pageText(p);
+ if(await hasOrdersContent(t))return true;
+ if(/no orders|haven.t placed any orders/i.test(t))return true;
+ // Only then treat captcha/sign-in as blocking.
+ return false;
+}
+/** Load a page and recover if Amazon interstitials/CAPTCHAs appear mid-flow. */
+async function goReady(url:string,ok:(p:Page)=>Promise<boolean>,label:string,attempts=5){
+ for(let i=1;i<=attempts;i++){
+  await go(url);
+  if(await ok(page))return;
+  const blocked=await challenged(page);
+  const why=blocked?`CAPTCHA/auth while loading ${label}`:`Unexpected page while loading ${label}`;
+  log('warn',`${why} (attempt ${i}/${attempts})`);
+  await pauseForChallenge(why,async()=>ok(page));
+  if(await ok(page))return;
+  // Reload after the pause in case solving the captcha left us on an interstitial.
+ }
+ throw Error(`Failed to load ${label} after ${attempts} attempts (possible CAPTCHA or session issue)`);
+}
 function normalize(s:string){const m=s.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s+(\d{4})\b/i);if(!m)return '';const d=new Date(`${m[1]} ${m[2]}, ${m[3]} UTC`);return Number.isFinite(+d)?d.toISOString().slice(0,10):'';}
 try {
  if(values.login){log('info','login pause — complete sign-in in Chromium, then press Enter');await page.goto(base+'/your-orders/orders');const rl=createInterface({input:stdin,output:stdout});try{await rl.question('Log in manually in Chromium, open Your Orders, then press Enter here. ');}finally{rl.close();}await guard(page);log('ok','login confirmed');}
@@ -75,9 +154,21 @@ try {
   let chronological = true;
   let pageNum=0;
   log('info',`listing year ${year}`);
-  while(url){if(visited.has(url))throw Error('Pagination loop detected');visited.add(url);pageNum++;await go(url);
+  while(url){if(visited.has(url))throw Error('Pagination loop detected');visited.add(url);pageNum++;
+   await goReady(url,ordersListReady,`orders list ${year} page ${pageNum}`);
+   const bodyAfter=await pageText(page);
+   if(/no orders|haven.t placed any orders/i.test(bodyAfter)&&!ORDER_ID_RE.test(bodyAfter)){log('info',`year ${year} page ${pageNum}: no orders`);break;}
    const orderCards=await page.locator('.order-card, .js-order-card, .order-card-container').evaluateAll(nodes=>nodes.filter(n=>!nodes.some(other=>other!==n&&n.contains(other))).map(n=>({text:(n as HTMLElement).innerText,items:Array.from(n.querySelectorAll('a[href*="/dp/"],a[href*="/gp/product/"]')).map(a=>(a as HTMLElement).innerText.trim()).filter(Boolean)})));
-   if(!orderCards.length){const body=await page.locator('body').innerText();if(/no orders|haven.t placed any orders/i.test(body)){log('info',`year ${year} page ${pageNum}: no orders`);break;}throw Error('No order cards found; inspect current Amazon markup.');}
+   const parsedCards=orderCards.filter(c=>ORDER_ID_RE.test(c.text)&&/ORDER PLACED/i.test(c.text));
+   if(!parsedCards.length){
+    if(await challenged(page)||!ORDER_ID_RE.test(bodyAfter)){
+     log('warn',`orders list ${year} page ${pageNum}: no parseable orders (possible CAPTCHA) — pausing`);
+     await pauseForChallenge(`No parseable orders on list ${year} page ${pageNum}`,()=>ordersListReady(page));
+     visited.delete(url);pageNum--;
+     continue;
+    }
+    throw Error('No order cards found; inspect current Amazon markup.');
+   }
    const pageDates: string[] = [];
    let pageInRange=0, pageOut=0;
    for(const c of orderCards){stats.listed++;const id=c.text.match(/\b\d{3}-\d{7}-\d{7}\b/)?.[0];const d=normalize(c.text.match(/ORDER PLACED\s*([^\n]+)/i)?.[1]??'');if(d){pageDates.push(d);if(previousDate && d>previousDate)chronological=false;previousDate=d;}else{chronological=false;}if(!id||!d){stats.unparsed++;warnings.push(`Unparsed card on ${url}: ${id??'unknown ID'}`);log('skip',`skip unparsed card id=${id??'?'} date=${d||'?'}`);continue;}if(d<from||d>to){stats.outOfRange++;pageOut++;continue;}stats.inRange++;pageInRange++;const total=c.text.match(/(?:^|\n)TOTAL\s*([^\n]+)/i)?.[1]?.trim()??'';orders.set(id,{id,date:d,total,items:[...new Set(c.items)],detailText:'',detailError:''});}
@@ -97,9 +188,16 @@ try {
  for(const order of orders.values()){
   index++;
   log('info',`detail ${index}/${orders.size} ${order.id} (${order.date})`);
-  await go(base+'/gp/your-account/order-details?orderID='+encodeURIComponent(order.id));
+  const detailUrl=base+'/gp/your-account/order-details?orderID='+encodeURIComponent(order.id);
+  try{
+   await goReady(detailUrl,async(p)=>{
+    if(await challenged(p))return false;
+    const body=await pageText(p);
+    return body.includes(order.id)&&!/enter the characters you see|not a robot/i.test(body);
+   },`order ${order.id}`);
+  }catch(e){warnings.push(`${order.id}: ${e}`);log('warn',`  skip: could not load details (${e})`);continue;}
   const main=page.locator('#orderDetails, #order-details, main, #a-page').first();
-  const text=await main.innerText();if(!text.includes(order.id))throw Error('Order ID not found in details');
+  const text=await main.innerText();if(!text.includes(order.id)){warnings.push(`${order.id}: Order ID not found in details`);log('warn',`  skip: order id missing from details`);continue;}
   // Card last-four often appears before the "Payment method" label (and "View related
   // transactions" immediately after it), so scan the whole detail text + a11y attrs.
   // Keep evaluate callbacks free of nested functions — tsx injects __name which breaks in-page eval.
@@ -139,7 +237,8 @@ try {
     const unitPrice=prices.length?prices[prices.length-1]:null;
     const q=(rowEl.innerText||'').match(/(?:Quantity|Qty)\s*:?\s*(\d+)/i);const quantity=q?Number(q[1]):null;
     if(asin)seenAsin.add(asin);
-    const refunded=/\b(?:refund(?:ed| total)?|return(?:ed)?(?:\s+complete[d]?)?|item returned)\b/i.test(rowEl.innerText||'');
+    // Avoid matching Amazon's generic "Return or replace items" affordance.
+    const refunded=/\b(?:refunded|refund total|return(?:ed)? complete[d]?|item returned|return requested)\b/i.test(rowEl.innerText||'');
     result.push({name,asin,quantity,unitPrice,price:unitPrice!==null&&quantity!==null?unitPrice*quantity:null,category:'unknown',refunded,estimatedTax:null,estimatedTotal:null});
    }return result;
   });
